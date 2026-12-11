@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Smart Table Manager</title>
+<style>
+  :root{--bg:#f6f7f9;--card:#fff;--text:#1d2430;--mut:#6b7380;--line:#e2e5ea;--free:#d9f2e0;--free-t:#14692c;--book:#fff1cc;--book-t:#8a5a00;--seat:#fbd9d9;--seat-t:#a11b1b;--btn:#2f5bd8}
+  @media (prefers-color-scheme:dark){:root{--bg:#14171c;--card:#1d222a;--text:#e8ebf0;--mut:#9aa3b0;--line:#2d343e;--free:#1c3d28;--free-t:#7fe0a0;--book:#463912;--book-t:#f2cf74;--seat:#4a2020;--seat-t:#ff9c9c;--btn:#5b84f5}}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:system-ui,Segoe UI,Arial,sans-serif;background:var(--bg);color:var(--text)}
+  header{padding:16px 20px;border-bottom:1px solid var(--line);display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+  h1{font-size:20px;margin:0;flex:1}
+  main{max-width:1100px;margin:0 auto;padding:16px;display:grid;gap:16px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}
+  h2{font-size:15px;margin:0 0 12px}
+  label{font-size:12px;color:var(--mut);display:block;margin-bottom:4px}
+  input{padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--text);width:100%}
+  .row{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;align-items:end}
+  button{padding:8px 12px;border:0;border-radius:8px;background:var(--btn);color:#fff;cursor:pointer;font-weight:600}
+  button.sec{background:transparent;color:var(--btn);border:1px solid var(--btn)}
+  button.sm{padding:4px 8px;font-size:12px}
+  #msg{padding:10px 14px;border-radius:8px;background:var(--card);border:1px solid var(--line);min-height:20px}
+  .floor{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+  .tbl{padding:12px;border-radius:10px;font-size:13px}
+  .tbl b{font-size:16px;display:block}
+  .free{background:var(--free);color:var(--free-t)}
+  .CONFIRMED{background:var(--book);color:var(--book-t)}
+  .SEATED{background:var(--seat);color:var(--seat-t)}
+  .legend{font-size:12px;color:var(--mut);margin-top:10px}
+  .tablewrap{overflow-x:auto}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line);white-space:nowrap}
+  td button{margin-right:4px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Smart Table Manager</h1>
+  <div style="width:160px"><label>Current / view time</label><input type="time" id="now" value="19:00"></div>
+  <button class="sec" onclick="act('noshows',{time:v('now')})">Release no-shows</button>
+</header>
+<main>
+  <div id="msg">Welcome! Book a table below.</div>
+
+  <div class="card">
+    <h2>Floor map</h2>
+    <div class="floor" id="floor"></div>
+    <div class="legend">Green = free &nbsp; Yellow = booked &nbsp; Red = seated</div>
+  </div>
+
+  <div class="card">
+    <h2>New reservation</h2>
+    <div class="row">
+      <div><label>Name</label><input id="name"></div>
+      <div><label>Phone</label><input id="phone"></div>
+      <div><label>Party size</label><input id="party" type="number" min="1" value="2"></div>
+      <div><label>Time</label><input id="rtime" type="time" value="19:00"></div>
+      <button onclick="act('reserve',{name:v('name'),phone:v('phone'),party:v('party'),time:v('rtime')})">Book</button>
+      <button class="sec" onclick="act('slots',{party:v('party'),time:v('rtime')})">Suggest slots</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Walk-in (seat now at the time above)</h2>
+    <div class="row">
+      <div><label>Name</label><input id="wname" value="Walk-in"></div>
+      <div><label>Party size</label><input id="wparty" type="number" min="1" value="2"></div>
+      <button onclick="act('walkin',{name:v('wname'),party:v('wparty'),time:v('now')})">Seat now</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Reservations &amp; waitlist</h2>
+    <div class="tablewrap"><table>
+      <thead><tr><th>#</th><th>Guest</th><th>Phone</th><th>Party</th><th>Time</th><th>Table</th><th>Status</th><th>Actions</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table></div>
+  </div>
+</main>
+<script>
+const v = id => document.getElementById(id).value;
+const esc = s => { const d = document.createElement('div'); d.textContent = s; return d.innerHTML; };
+
+async function call(path, data) {
+  const r = await fetch('/api/' + path, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+    body: new URLSearchParams(data || {})
+  });
+  return r.json();
+}
+
+async function act(path, data) {
+  const res = await call(path, data);
+  document.getElementById('msg').textContent = res.message || res.error || 'Done';
+  refresh();
+}
+
+async function refresh() {
+  const s = await call('state', {time: v('now')});
+  document.getElementById('floor').innerHTML = s.tables.map(t => `
+    <div class="tbl ${t.occupant ? t.state : 'free'}">
+      <b>T${t.id}</b>${t.capacity} seats &middot; ${esc(t.section)}<br>
+      ${t.occupant ? esc(t.occupant) + ' (' + t.state.toLowerCase() + ')' : 'Free'}
+    </div>`).join('');
+
+  document.getElementById('rows').innerHTML = s.reservations.map(r => {
+    let b = '';
+    if (r.status === 'CONFIRMED') b += `<button class="sm" onclick="act('seat',{id:${r.id}})">Seat</button>`;
+    if (r.status === 'SEATED') b += `<button class="sm" onclick="act('complete',{id:${r.id}})">Complete</button>`;
+    if (r.status === 'CONFIRMED' || r.status === 'WAITLISTED')
+      b += `<button class="sm sec" onclick="act('cancel',{id:${r.id}})">Cancel</button>`;
+    return `<tr><td>${r.id}</td><td>${esc(r.customer)}</td><td>${esc(r.phone)}</td><td>${r.party}</td>
+      <td>${r.time}</td><td>${r.table < 0 ? '-' : 'T' + r.table}</td><td>${r.status}</td><td>${b}</td></tr>`;
+  }).join('') || '<tr><td colspan="8">No reservations yet</td></tr>';
+}
+
+document.getElementById('now').addEventListener('change', refresh);
+refresh();
+setInterval(refresh, 5000);
+</script>
+</body>
+</html>
